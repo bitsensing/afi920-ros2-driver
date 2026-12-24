@@ -33,6 +33,7 @@ static constexpr uint8_t  kSomeipInterfaceVersionRdiChunked = 0x02;
 static constexpr uint16_t kEventRdi     = 0x8002;  // v1.2.0: header A and header B
 static constexpr uint16_t kEventShii    = 0x8003;
 static constexpr uint16_t kEventSpi     = 0x8004;
+static constexpr uint16_t kEventPmoi    = 0x8005;  // TCP 30512 only
 static constexpr uint16_t kEventRdiChunkBase = 0x8100;  // v1.2.0: chunk k = base + k
 static constexpr uint16_t kRdiMaxChunks      = 76;      // k = 0..75 (0x8100~0x814B)
 

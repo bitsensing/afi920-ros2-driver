@@ -16,6 +16,7 @@
     publish_performance: true
     publish_pointcloud_xyzi: false
     xyzi_pad_multiple: 16
+    publish_objects: false
     transport_mode: "tcp"
     validate_e2e: true
     e2e_strict: false

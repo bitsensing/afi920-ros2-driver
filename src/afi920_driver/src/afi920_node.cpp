@@ -6,8 +6,9 @@
  * Directly handles:
  *   - TCP/UDP stream reception (threaded; TCP by default)
  *   - SOME/IP header parsing and TP reassembly
- *   - RDI / SHII / SPI payload deserialization
- *   - PointCloud2 / DetectionArray / HealthInfo / SensorPerformance publishing
+ *   - RDI / SHII / SPI / PMOI payload deserialization
+ *   - PointCloud2 / DetectionArray / HealthInfo / SensorPerformance /
+ *     MovingObjectArray publishing
  */
 
 #include "afi920_driver/afi920_node.hpp"
@@ -46,11 +47,33 @@ namespace {
 // well within it without traffic.
 constexpr int kRdiReceiveTimeoutMs = 20;
 
+// PMOI is a TCP server on a fixed sensor port, independent of transport_mode.
+constexpr int kPmoiPort = 30512;
+// Largest PMOI message at the layout limit of 255 objects:
+// SOME/IP 16 + E2E 20 + header 30 + 255 x 116 = 29,646 B. The sensor sends up to 30.
+constexpr size_t kPmoiBufSize = 64 * 1024;
+
 uint64_t steady_now_ns()
 {
     return static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+/// E2eStatus RESULT_* value of a verdict (also MovingObjectArray.e2e_result).
+uint8_t e2e_result_code(const E2eVerdict& verdict)
+{
+    using afi920_msgs::msg::E2eStatus;
+    if (!verdict.checked) {
+        return E2eStatus::RESULT_NOT_CHECKED;
+    }
+    if (verdict.status == afi920_driver::E2eStatus::kCrcMismatch) {
+        return E2eStatus::RESULT_CRC_MISMATCH;
+    }
+    if (verdict.status == afi920_driver::E2eStatus::kCrcZero) {
+        return E2eStatus::RESULT_CRC_ZERO;
+    }
+    return E2eStatus::RESULT_OK;
 }
 
 }  // namespace
@@ -89,6 +112,12 @@ Afi920Node::Afi920Node(const rclcpp::NodeOptions& options)
         "detection_count", rclcpp::SensorDataQoS());
     pub_e2e_ = this->create_publisher<afi920_msgs::msg::E2eStatus>(
         "E2E", rclcpp::SensorDataQoS());
+    if (publish_objects_) {
+        pub_pmoi_ = this->create_publisher<afi920_msgs::msg::MovingObjectArray>(
+            "PMOI", rclcpp::SensorDataQoS());
+        RCLCPP_INFO(get_logger(), "PMOI enabled: TCP %s:%d, frame_id %s",
+                    sensor_ip_.c_str(), kPmoiPort, parent_frame_id_.c_str());
+    }
 
     // --- TF broadcaster (mounting pose from SPI) ---
     if (publish_tf_) {
@@ -132,16 +161,23 @@ Afi920Node::Afi920Node(const rclcpp::NodeOptions& options)
         shi_receiver_ = std::make_unique<UdpReceiver>(static_cast<uint16_t>(shi_port_));
         spi_receiver_ = std::make_unique<UdpReceiver>(static_cast<uint16_t>(spi_port_));
     }
+    if (publish_objects_) {
+        pmoi_receiver_ = std::make_unique<TcpStreamClient>(
+            sensor_ip_, static_cast<uint16_t>(kPmoiPort), kPmoiBufSize);
+    }
     // --- Connect receivers ---
     // TCP: a receiver that cannot connect now keeps retrying in its thread with
     // exponential backoff (1 s doubling to 30 s) for as long as the node runs.
     // UDP: a port that cannot be bound is a local error and is not retried.
+    // PMOI is always TCP and follows the TCP rule. Its first connect runs in the
+    // PMOI thread: a sensor that did not open 30512 in this boot answers neither
+    // SYN-ACK nor RST, so the attempt waits its full connect timeout (5 s).
     const bool tcp = (transport_mode_ == "tcp");
     const bool rdi_ok = connect_receiver(*rdi_receiver_, "RDI", data_port_);
     const bool shi_ok = publish_health_ && connect_receiver(*shi_receiver_, "SHII", shi_port_);
     const bool spi_ok =
         publish_performance_ && connect_receiver(*spi_receiver_, "SPI", spi_port_);
-    if (!tcp && !rdi_ok && !shi_ok && !spi_ok) {
+    if (!tcp && !rdi_ok && !shi_ok && !spi_ok && !publish_objects_) {
         RCLCPP_FATAL(get_logger(), "No UDP receive port could be bound -- shutting down");
         rclcpp::shutdown();
         return;
@@ -158,6 +194,9 @@ Afi920Node::Afi920Node(const rclcpp::NodeOptions& options)
     if (publish_performance_ && (tcp || spi_ok)) {
         spi_thread_ = std::make_unique<std::thread>(&Afi920Node::spi_thread_func, this);
     }
+    if (publish_objects_) {
+        pmoi_thread_ = std::make_unique<std::thread>(&Afi920Node::pmoi_thread_func, this);
+    }
     // --- Parameter change callback ---
     params_cb_handle_ = this->add_on_set_parameters_callback(
         std::bind(&Afi920Node::on_parameter_change, this, std::placeholders::_1));
@@ -172,9 +211,11 @@ Afi920Node::~Afi920Node()
     if (rdi_receiver_) rdi_receiver_->Close();
     if (shi_receiver_) shi_receiver_->Close();
     if (spi_receiver_) spi_receiver_->Close();
+    if (pmoi_receiver_) pmoi_receiver_->Close();
     if (rdi_thread_ && rdi_thread_->joinable()) rdi_thread_->join();
     if (shi_thread_ && shi_thread_->joinable()) shi_thread_->join();
     if (spi_thread_ && spi_thread_->joinable()) spi_thread_->join();
+    if (pmoi_thread_ && pmoi_thread_->joinable()) pmoi_thread_->join();
 }
 
 // Parameters
@@ -199,6 +240,7 @@ void Afi920Node::declare_parameters()
     this->declare_parameter<bool>("publish_performance", true);
     this->declare_parameter<bool>("publish_pointcloud_xyzi", false);
     this->declare_parameter<int>("xyzi_pad_multiple", 16);
+    this->declare_parameter<bool>("publish_objects", false);
     this->declare_parameter<std::string>("transport_mode", "tcp");
     this->declare_parameter<bool>("validate_e2e", true);
     this->declare_parameter<bool>("e2e_strict", false);
@@ -225,6 +267,7 @@ void Afi920Node::read_parameters()
     publish_pointcloud_xyzi_    = this->get_parameter("publish_pointcloud_xyzi").as_bool();
     xyzi_pad_multiple_          = static_cast<uint32_t>(
         std::max<int64_t>(0, this->get_parameter("xyzi_pad_multiple").as_int()));
+    publish_objects_            = this->get_parameter("publish_objects").as_bool();
     transport_mode_            = this->get_parameter("transport_mode").as_string();
     validate_e2e_.store(this->get_parameter("validate_e2e").as_bool());
     e2e_strict_.store(this->get_parameter("e2e_strict").as_bool());
@@ -362,6 +405,27 @@ void Afi920Node::spi_thread_func()
     RCLCPP_INFO(get_logger(), "SPI thread stopped");
 }
 
+void Afi920Node::pmoi_thread_func()
+{
+    RCLCPP_INFO(get_logger(), "PMOI thread started (TCP port %d)", kPmoiPort);
+
+    // First connect here, not in the constructor (see the constructor comment).
+    if (running_.load()) {
+        connect_receiver(*pmoi_receiver_, "PMOI", kPmoiPort);
+    }
+    std::vector<uint8_t> buf(kPmoiBufSize);
+    bool was_open = pmoi_receiver_->IsOpen();
+
+    while (running_.load()) {
+        int n = pmoi_receiver_->Receive(buf.data(), kPmoiBufSize);
+        track_connection(*pmoi_receiver_, "PMOI", kPmoiPort, n, was_open);
+        if (n <= 0) continue;
+        process_pmoi_message(buf.data(), static_cast<size_t>(n));
+    }
+
+    RCLCPP_INFO(get_logger(), "PMOI thread stopped");
+}
+
 // Datagram processing
 
 bool Afi920Node::consume_e2e_header(const uint8_t*& payload, size_t& payload_len,
@@ -469,15 +533,7 @@ void Afi920Node::publish_e2e_status(uint8_t stream, const E2eVerdict& verdict,
         st.header.frame_id = frame_id_;
     }
     st.stream = stream;
-    if (!verdict.checked) {
-        st.result = E2eStatus::RESULT_NOT_CHECKED;
-    } else if (verdict.status == afi920_driver::E2eStatus::kCrcMismatch) {
-        st.result = E2eStatus::RESULT_CRC_MISMATCH;
-    } else if (verdict.status == afi920_driver::E2eStatus::kCrcZero) {
-        st.result = E2eStatus::RESULT_CRC_ZERO;
-    } else {
-        st.result = E2eStatus::RESULT_OK;
-    }
+    st.result = e2e_result_code(verdict);
     switch (verdict.header.format) {
         case E2eCrcFormat::kCrc32:
             st.crc_format = E2eStatus::CRC_FORMAT_CRC32;
@@ -794,6 +850,36 @@ void Afi920Node::process_spi_datagram(const uint8_t* data, size_t len)
     }
 }
 
+void Afi920Node::process_pmoi_message(const uint8_t* data, size_t len)
+{
+    // One SOME/IP message per PMOI message over TCP; SOME/IP-TP is not used.
+    if (len < kSomeipHeaderSize) return;
+
+    SomeipHeader hdr;
+    if (someip_deserialize(data, len, hdr) < 0) return;
+    if (!someip_validate(hdr)) return;
+    if (hdr.method_id != kEventPmoi || someip_is_tp(hdr.message_type)) return;
+
+    const uint8_t* payload = data + kSomeipHeaderSize;
+    size_t payload_len = len - kSomeipHeaderSize;
+    E2eVerdict verdict;
+    const bool keep = consume_e2e_header(payload, payload_len, kE2eDataIdPmoi, "PMOI", verdict);
+    if (verdict.parsed) {
+        track_e2e_counter(pmoi_counter_, "PMOI", verdict);
+    }
+    if (!keep) {
+        return;  // logged by consume_e2e_header
+    }
+
+    PmoiFrame frame;
+    if (pmoi_parser_.Parse(payload, payload_len, frame) != 0) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *this->get_clock(), 5000,
+            "PMOI payload shorter than its 30-byte header: %zu", payload_len);
+        return;
+    }
+    on_pmoi_frame(frame, verdict);
+}
+
 // Data callbacks
 
 void Afi920Node::on_rdi_frame(const RdiFrame& frame, const E2eVerdict& verdict)
@@ -1048,17 +1134,105 @@ void Afi920Node::on_spi_message(const SpiMessage& msg, const E2eVerdict& verdict
                        msg.message_counter, static_cast<uint8_t>(msg.data_qualifier));
 }
 
+void Afi920Node::on_pmoi_frame(const PmoiFrame& frame, const E2eVerdict& verdict)
+{
+    if (!pub_pmoi_) return;
+
+    // Every message is published with its DataQualifier: 1 carries no objects,
+    // 6 repeats the objects and timestamp of the previous message and is not a
+    // new measurement. Its MessageCounter is the scan of this message and repeats
+    // only when the sensor sends the same message again.
+    const auto& msg = frame.message;
+    afi920_msgs::msg::MovingObjectArray arr;
+    arr.header.stamp = this->now();
+    // Objects are in vehicle coordinates, the parent frame of the sensor pose TF.
+    arr.header.frame_id = parent_frame_id_;
+
+    arr.sensor_id = msg.sensor_id;
+    arr.message_counter = msg.message_counter;
+    arr.timestamp_measurement_ns = msg.timestamp;
+    arr.data_qualifier = static_cast<uint8_t>(msg.data_qualifier);
+    arr.motion_type = msg.motion_type;
+    arr.max_objects = msg.recognised_pmo_capability;
+    arr.recognised_pmo_status = msg.recognised_pmo_status;
+
+    arr.e2e_result = e2e_result_code(verdict);
+    arr.e2e_length_ok = verdict.length_ok;
+    arr.e2e_data_id_ok = verdict.data_id_ok;
+    arr.e2e_counter = verdict.header.counter;
+    arr.missing_before = verdict.counter.missing;
+    arr.sensor_restarted = verdict.counter.restarted;
+
+    arr.objects.resize(msg.num_pmo);
+    for (uint16_t i = 0; i < msg.num_pmo; ++i) {
+        auto& dst = arr.objects[i];
+        const auto& src = frame.objects_storage[i];
+
+        dst.existence_probability = src.existence_probability;
+        dst.object_id = src.object_id;
+        dst.object_grouping_id = src.object_grouping_id;
+        dst.age = src.age;
+        dst.measurement_status = src.measurement_status;
+
+        dst.num_classifications = src.num_classifications;
+        for (size_t slot = 0; slot < BTS_PMOI_MAX_CLASSIFICATIONS; ++slot) {
+            dst.classifications[slot].classification_type = src.classifications[slot].type;
+            dst.classifications[slot].confidence = src.classifications[slot].confidence;
+        }
+
+        dst.reference_point = src.reference_point;
+        dst.position_x = src.position_x;
+        dst.position_y = src.position_y;
+        dst.position_z = src.position_z;
+        dst.position_error_x = src.position_error_x;
+        dst.position_error_y = src.position_error_y;
+        dst.position_error_z = src.position_error_z;
+
+        dst.orientation_yaw = src.orientation_yaw;
+
+        dst.bounding_box_length = src.bounding_box_length;
+        dst.bounding_box_width = src.bounding_box_width;
+        dst.bounding_box_height = src.bounding_box_height;
+
+        dst.velocity_x = src.velocity_x;
+        dst.velocity_y = src.velocity_y;
+        dst.velocity_z = src.velocity_z;
+        dst.velocity_error_x = src.velocity_error_x;
+        dst.velocity_error_y = src.velocity_error_y;
+        dst.velocity_error_z = src.velocity_error_z;
+        dst.acceleration_x = src.acceleration_x;
+        dst.acceleration_y = src.acceleration_y;
+        dst.acceleration_z = src.acceleration_z;
+        dst.acceleration_error_x = src.acceleration_error_x;
+        dst.acceleration_error_y = src.acceleration_error_y;
+        dst.acceleration_error_z = src.acceleration_error_z;
+        dst.movement_status = src.movement_status;
+
+        dst.radar_cross_section = src.entity_radar_cross_section;
+    }
+
+    const uint64_t count = ++pmoi_message_count_;
+    if (count <= 3 || count % 1000 == 0) {
+        RCLCPP_INFO(get_logger(),
+            "[DIAG] Published PMOI message #%" PRIu64 ": %u objects, DataQualifier=%u",
+            count, static_cast<unsigned int>(msg.num_pmo),
+            static_cast<unsigned int>(msg.data_qualifier));
+    }
+    pub_pmoi_->publish(std::move(arr));
+}
+
 // Connection state
 
 bool Afi920Node::connect_receiver(StreamReceiver& rx, const char* name, int port)
 {
+    const bool tcp = dynamic_cast<const TcpStreamClient*>(&rx) != nullptr;
     if (rx.Connect() >= 0) {
-        if (transport_mode_ == "tcp") {
+        if (tcp) {
             RCLCPP_INFO(get_logger(), "%s connected to %s:%d", name, sensor_ip_.c_str(), port);
         }
         return true;
     }
-    if (transport_mode_ == "tcp") {
+    if (tcp) {
         RCLCPP_WARN(get_logger(),
             "%s connect to %s:%d failed -- retrying every 1 s to 30 s until it connects",
             name, sensor_ip_.c_str(), port);

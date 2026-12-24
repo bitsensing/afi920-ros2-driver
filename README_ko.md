@@ -33,6 +33,7 @@ AFI920 센서 데이터를 ROS 2 토픽으로 발행하여 고객 환경의 ROS 
 - [Topics](#topics)
 - [PointCloud2 Fields](#pointcloud2-fields)
 - [Coordinate Convention](#coordinate-convention)
+- [PMOI Objects](#pmoi-objects)
 - [Parameters](#parameters)
 - [Multi-Sensor](#multi-sensor)
 - [Architecture](#architecture)
@@ -129,6 +130,7 @@ python3 tools/live_data_check.py 192.168.10.150 --sdk-root /path/to/afi920_sdk
 - **PointCloud2 Publish**: AFI920 검출 결과를 표준 ROS 메시지 `sensor_msgs/PointCloud2`로 발행
 - **Full RDI Publish**: ISO 23150 RDI 전체 필드를 `DetectionArray` 메시지로 제공 (검출에는 `PointCloud2`와 같은 필터를 적용)
 - **Health and Performance Topics**: 센서 상태 정보와 성능 정보를 `SHI`, `SPI` 토픽으로 제공
+- **Potentially Moving Objects**: 센서의 객체 트랙을 `PMOI` 토픽으로 제공 (`publish_objects`, 센서 인터페이스 v1.3.0)
 - **Multi-Sensor Ready**: namespace 기반으로 다중 센서를 독립적으로 운용 가능
 - **Runtime Filtering**: 거리, SNR, 존재 확률 기반 필터를 런타임에 조정 가능
 - **RViz2 Friendly**: 기본 PointCloud2 토픽만으로 RViz2에서 바로 시각화 가능
@@ -173,6 +175,7 @@ sudo ip addr add 192.168.10.100/24 dev eth0
 | RDI | 30509 | 0x8002 (v1.2.0 묶음 0x8100-0x814B) | Detection / Point Cloud 데이터 |
 | SHI  | 30510 | 0x8003 | 센서 상태 및 건강 정보 |
 | SPI | 30511 | 0x8004 | 센서 성능 및 자세 정보 |
+| PMOI | 30512 (TCP, 고정) | 0x8005 | 잠재 이동 객체(트랙). `publish_objects`가 `true`일 때만 사용 |
 
 > **참고:** 방화벽 또는 보안 정책이 있는 환경에서는 사용 중인 포트를 허용해야 합니다.
 
@@ -193,6 +196,7 @@ sudo ip addr add 192.168.10.100/24 dev eth0
 | `SPI` | `afi920_msgs/SensorPerformance` | 10 Hz | 센서 성능 및 자세 정보 |
 | `detection_count` | `visualization_msgs/Marker` | 10 Hz | 점 개수를 표시하는 RViz 텍스트 오버레이. `PointCloud2`와 함께 발행 |
 | `E2E` | `afi920_msgs/E2eStatus` | 30 Hz | RDI/SHI/SPI 메시지별 E2E 판정 결과(인터페이스 v1.2.0 RDI는 스캔당 1건). `header.stamp`는 대응 데이터 메시지의 stamp와 같습니다 |
+| `PMOI` | `afi920_msgs/MovingObjectArray` | 10 Hz | 차량 좌표계 기준 잠재 이동 객체(트랙). `publish_objects`가 `true`일 때만 발행. [PMOI Objects](#pmoi-objects) 참고 |
 
 모든 토픽은 `SensorDataQoS`(best effort)로 발행합니다. 기본 reliable QoS로 구독하면 메시지를 받지 못하므로 `rclcpp::SensorDataQoS()`(C++) 또는 `qos_profile_sensor_data`(Python)로 구독하세요.
 
@@ -230,6 +234,30 @@ PointCloud2의 Cartesian 좌표 `(x, y, z)`는 sensor frame 기준 **FLU** `(X f
 
 ---
 
+## PMOI Objects
+
+`publish_objects:=true`이면 드라이버는 센서의 TCP 30512 포트에 접속하여 PMOI 메시지(Event `0x8005`)를 `PMOI` 토픽에 `afi920_msgs/MovingObjectArray`로 발행합니다. `transport_mode`와 무관하게 TCP로 접속하며, 재접속 규칙은 다른 TCP 스트림과 같습니다. 센서 인터페이스 v1.3.0(펌웨어 v3.1.3 이후)이 필요합니다.
+
+```bash
+ros2 launch afi920_driver afi920.launch.py sensor_ip:=192.168.10.150 publish_objects:=true
+ros2 topic echo /afi920/PMOI --once
+```
+
+| 항목 | 값 |
+|------|-----|
+| 좌표계 | 차량 좌표계(ISO 8855: X 전방, Y 좌측, Z 상방)입니다. 원점은 센서 장착 offset이 정하며 기본 offset에서는 후륜축입니다. `PointCloud2`와 `RDI`는 센서 기준입니다 |
+| `header.frame_id` | `parent_frame_id` (기본 `base_link`) |
+| 메시지당 객체 수 | 최대 30개 (`max_objects`) |
+| 객체 값 | `object_id`(트래커 슬롯 번호, 트랙이 살아 있는 동안 유지. 트랙이 사라진 슬롯은 새 트랙이 같은 번호로 쓸 수 있음), `age`(25.5 s에서 포화), `measurement_status`(0 measured, 2 predicted), 위치 x/y/z, `orientation_yaw`(진행 방향), bounding box 길이/폭/높이, `velocity_x`/`velocity_y`(상대 속도, `motion_type` 0), `movement_status`(0 moving, 1 stopped, 2 stationary), `radar_cross_section`(보정하지 않은 트랙 신호 세기, dB. dBsm이 아니므로 RDI `radar_cross_section`과 척도가 다름). `existence_probability`는 항상 100입니다 |
+| 항상 0인 필드 | 분류, 위치 · 속도 오차, `velocity_z`, 가속도와 그 오차, `object_grouping_id`, `reference_point` |
+| `timestamp_measurement_ns` | 객체 상태의 시각입니다. `data_qualifier` 0에서는 트랙이 반영한 스캔의 측정 시각이며 `message_counter` 스캔보다 약 2 스캔(200 ms) 앞섭니다. 1에서는 `message_counter` 스캔의 측정 시작 시각이고, 6에서는 직전 트래커 출력의 시각을 유지합니다 |
+| `data_qualifier` | 0: 새 트래커 출력. 1: 트래커 출력 없음(기동 뒤 또는 트래커 재초기화 뒤 다음 출력 전), 객체 0개. 6: 새 트래커 출력이 아니며 객체와 `timestamp_measurement_ns`는 직전 메시지와 같습니다. `message_counter`는 이번 메시지의 스캔 번호이며, 센서가 같은 메시지를 다시 송신한 경우에만 직전 값과 같습니다. 새 측정으로 쓰지 않습니다 |
+| E2E | `e2e_result`, `e2e_counter`, `missing_before`, `sensor_restarted`에 그 메시지의 E2E 판정을 싣습니다(의미는 `E2eStatus`와 같음). PMOI는 `E2E` 토픽에 싣지 않습니다 |
+
+메시지 정의는 [통합 가이드](AFI920_ROS2_GUIDE_ko.md#afi920_msgsmovingobjectarray--pmoi-객체)에서 확인하세요.
+
+---
+
 ## Parameters
 
 ### 주요 파라미터
@@ -249,6 +277,7 @@ PointCloud2의 Cartesian 좌표 `(x, y, z)`는 sensor frame 기준 **FLU** `(X f
 | `publish_performance` | bool | `true` | No | `SPI` 토픽 발행 여부 |
 | `publish_pointcloud_xyzi` | bool | `false` | No | `PointCloud2XYZI` 토픽 발행 여부 |
 | `xyzi_pad_multiple` | int | `16` | No | `PointCloud2XYZI` 점 개수를 이 값의 배수로 맞추도록 `z = +inf` 점을 채움 (`0` 또는 `1`: 채우지 않음) |
+| `publish_objects` | bool | `false` | No | `PMOI` 토픽 발행 여부 (센서 TCP 30512 포트에 접속) |
 
 ### 네트워크 및 설정 파라미터
 
@@ -265,18 +294,19 @@ PointCloud2의 Cartesian 좌표 `(x, y, z)`는 sensor frame 기준 **FLU** `(X f
 
 ### 센서 인터페이스 호환
 
-드라이버는 AFI920 인터페이스 v1.0.x, v1.1.0, v1.2.0을 별도 파라미터 없이 지원합니다. 형식은 센서가 송신한 프레임으로 판별합니다.
+드라이버는 AFI920 인터페이스 v1.0.x, v1.1.0, v1.2.0, v1.3.0을 별도 파라미터 없이 지원합니다. 형식은 센서가 송신한 프레임으로 판별합니다.
 
-| 항목 | 인터페이스 v1.0.x | 인터페이스 v1.1.0 | 인터페이스 v1.2.0 |
-|------|------------------|------------------|------------------|
-| 센서 펌웨어 | v3.0.0 – v3.1.0 | v3.1.1 | v3.1.2 |
-| RDI/SHI/SPI E2E CRC | CRC-64/XZ | 본문 대상 IEEE 802.3 CRC-32 | 본문 대상 IEEE 802.3 CRC-32 |
-| RDI 프레이밍 | 스캔당 메시지 1건 (UDP는 SOME/IP-TP 분할) | 스캔당 메시지 1건 (UDP는 SOME/IP-TP 분할) | 스캔당 헤더 A, 묶음 메시지(Event `0x8100`+k), 헤더 B. 메시지마다 E2E 헤더를 두며 SOME/IP-TP를 쓰지 않습니다 |
-| RDI의 `E2E` 토픽 | 메시지당 1건 | 메시지당 1건 | 스캔당 1건 (구성 메시지 중 최악 판정) |
-| Config API 프레임 | SOME/IP 헤더 + JSON | SOME/IP 헤더 + E2E 헤더 + JSON | SOME/IP 헤더 + E2E 헤더 + JSON |
-| 기동 시 스트림 목적지 | 노드 기동 시 한 번 `SetNetworkConfig`로 적용 (노드보다 늦게 켜진 센서는 노드를 재시작해야 합니다) | `GetNetworkConfig`로 조회. 차이는 경고로 출력하며 센서 설정을 변경하지 않습니다 | v1.1.0과 같습니다 |
-| 메시지 손실 판정 | E2E Counter | E2E Counter | E2E Counter (스캔당 1개 값) |
-| `PointCloud2` 제외 프레임 | DataQualifier 1, 6 (5 = test mode는 발행) | DataQualifier 1, 6 | DataQualifier 1, 6 (헤더 메시지 기준) |
+| 항목 | 인터페이스 v1.0.x | 인터페이스 v1.1.0 | 인터페이스 v1.2.0 | 인터페이스 v1.3.0 |
+|------|------------------|------------------|------------------|------------------|
+| 센서 펌웨어 | v3.0.0 – v3.1.0 | v3.1.1 | v3.1.2 | v3.1.3 (예정) |
+| RDI/SHI/SPI E2E CRC | CRC-64/XZ | 본문 대상 IEEE 802.3 CRC-32 | 본문 대상 IEEE 802.3 CRC-32 | v1.2.0과 같습니다 |
+| RDI 프레이밍 | 스캔당 메시지 1건 (UDP는 SOME/IP-TP 분할) | 스캔당 메시지 1건 (UDP는 SOME/IP-TP 분할) | 스캔당 헤더 A, 묶음 메시지(Event `0x8100`+k), 헤더 B. 메시지마다 E2E 헤더를 두며 SOME/IP-TP를 쓰지 않습니다 | v1.2.0과 같습니다 |
+| RDI의 `E2E` 토픽 | 메시지당 1건 | 메시지당 1건 | 스캔당 1건 (구성 메시지 중 최악 판정) | v1.2.0과 같습니다 |
+| Config API 프레임 | SOME/IP 헤더 + JSON | SOME/IP 헤더 + E2E 헤더 + JSON | SOME/IP 헤더 + E2E 헤더 + JSON | v1.2.0과 같습니다 |
+| 기동 시 스트림 목적지 | 노드 기동 시 한 번 `SetNetworkConfig`로 적용 (노드보다 늦게 켜진 센서는 노드를 재시작해야 합니다) | `GetNetworkConfig`로 조회. 차이는 경고로 출력하며 센서 설정을 변경하지 않습니다 | v1.1.0과 같습니다 | v1.1.0과 같습니다 |
+| 메시지 손실 판정 | E2E Counter | E2E Counter | E2E Counter (스캔당 1개 값) | v1.2.0과 같습니다 |
+| `PointCloud2` 제외 프레임 | DataQualifier 1, 6 (5 = test mode는 발행) | DataQualifier 1, 6 | DataQualifier 1, 6 (헤더 메시지 기준) | v1.2.0과 같습니다 |
+| `PMOI` 토픽 (`publish_objects`) | 제공하지 않음 | 제공하지 않음 | 제공하지 않음 | TCP 30512, Event `0x8005` |
 
 > 인터페이스 v1.1.0 이후에서 스트림 프로토콜, 포트, 목적지를 변경하려면 진단 모드 진입, `SetNetworkConfig`, 센서 재시작이 필요합니다. 드라이버는 이 절차를 수행하지 않습니다. `PointCloud2`에서 제외된 프레임도 `RDI` 토픽에는 `data_qualifier`와 함께 발행합니다.
 >
@@ -315,6 +345,8 @@ ros2 launch afi920_driver afi920.launch.py namespace:=radar_rear  sensor_ip:=192
 /radar_front/SPI            /radar_rear/SPI
 ```
 
+`publish_objects:=true`이면 각 노드는 `/<namespace>/PMOI`도 발행합니다. `multi_sensor.launch.py`는 `publish_objects` 인자(기본 `false`)를 4개 노드에 함께 전달합니다.
+
 권장 사항:
 
 - 각 센서에 고유한 `namespace`를 사용하세요.
@@ -352,13 +384,14 @@ AFI920 Sensor
    ├─ SHI
    ├─ SPI
    ├─ E2E
+   ├─ PMOI (publish_objects)
    └─ /tf_static (센서 자세)
           │
           ▼
    RViz2 / ROS 2 Applications
 ```
 
-`PointCloud2`는 표준 ROS 메시지로 제공되며, `RDI`, `SHI`, `SPI`는 `afi920_msgs` 패키지의 전용 메시지로 제공됩니다.
+`PointCloud2`는 표준 ROS 메시지로 제공되며, `RDI`, `SHI`, `SPI`, `PMOI`는 `afi920_msgs` 패키지의 전용 메시지로 제공됩니다.
 
 ---
 
@@ -425,6 +458,7 @@ DGX Spark(Ubuntu 24.04, aarch64, Jazzy)의 Isaac ROS 4.1에서 검증했습니�
 | `RDI scan ... partial` 경고 | 인터페이스 v1.2.0 묶음 메시지 누락. UDP 손실이거나, 센서가 송신 마감에 보내지 못한 묶음을 생략한 경우입니다(TCP와 UDP 모두) | 스캔은 수신한 검출만으로 발행됩니다. UDP에서 경고가 지속되면 `transport_mode:=tcp`를 시도하세요 |
 | 기본 포트에서 `connect to ... failed -- retrying` 반복 | 스트림 포트는 센서마다 설정되며 드라이버 기본값 30509–30511과 다를 수 있습니다 | 센서의 `detection_port`, `health_port`, `performance_port`를 SDK `GetNetworkConfig` 또는 Discovery로 확인하고 `data_port`, `shi_port`, `spi_port`를 그 값으로 지정하세요 |
 | `connected` 직후 `connection ... lost -- reconnecting` 반복 | 다른 클라이언트가 스트림 포트에 접속해 있습니다. 센서는 스트림 채널당 TCP 클라이언트 1개만 받고 추가 접속을 끊습니다 | 다른 클라이언트(다른 드라이버 인스턴스, 도구, 호스트)를 종료하세요 |
+| `publish_objects:=true`에서 `PMOI connect to ... failed -- retrying` 반복 | 센서가 PMOI를 송신하지 않습니다. 펌웨어가 v3.1.3 이전이거나, 센서가 이번 부팅에서 TCP 30512를 열지 않은 경우입니다 | 펌웨어 버전을 확인하세요. 센서의 Discovery 응답(SDK)은 PMOI를 연 부팅에서만 `objects_port` 30512를 싣습니다 |
 | 멀티센서 토픽이 섞임 | namespace 또는 frame_id 중복 | 센서별로 고유한 `namespace`, `frame_id`를 사용하세요 |
 | Fixed Frame `base_link`에서 점군이 표시되지 않음 | `base_link`에서 센서 frame으로 가는 TF가 없음 | `publish_tf`와 `publish_performance`를 `true`로 유지하거나 변환을 직접 송출하세요 |
 | 센서 frame이 두 자세 사이를 오감 | 드라이버와 다른 노드가 같은 변환을 송출함 | 드라이버에 `publish_tf:=false`를 지정하세요 |

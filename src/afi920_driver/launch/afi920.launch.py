@@ -8,6 +8,7 @@ Publishes:
     <ns>/RDI         (afi920_msgs/DetectionArray)
     <ns>/SHI          (afi920_msgs/HealthInfo)
     <ns>/SPI          (afi920_msgs/SensorPerformance)
+    <ns>/PMOI         (afi920_msgs/MovingObjectArray, publish_objects:=true)
 
 Usage:
     # Default (single sensor):
@@ -72,6 +73,7 @@ def generate_launch_description():
             'publish_performance': LaunchConfiguration('publish_performance'),
             'publish_pointcloud_xyzi': LaunchConfiguration('publish_pointcloud_xyzi'),
             'xyzi_pad_multiple': LaunchConfiguration('xyzi_pad_multiple'),
+            'publish_objects': LaunchConfiguration('publish_objects'),
             'transport_mode': LaunchConfiguration('transport_mode'),
             'validate_e2e': LaunchConfiguration('validate_e2e'),
             'e2e_strict': LaunchConfiguration('e2e_strict'),
@@ -119,6 +121,9 @@ def generate_launch_description():
         DeclareLaunchArgument('xyzi_pad_multiple', default_value='16',
                               description='Pad PointCloud2XYZI to a multiple of this '
                                           'point count with z=+inf points (0: off)'),
+        DeclareLaunchArgument('publish_objects', default_value='false',
+                              description='Publish PMOI topic (potentially moving objects '
+                                          'from sensor TCP 30512)'),
         DeclareLaunchArgument('transport_mode', default_value='tcp',
                               description='Data stream transport: tcp or udp'),
         DeclareLaunchArgument('validate_e2e', default_value='true',

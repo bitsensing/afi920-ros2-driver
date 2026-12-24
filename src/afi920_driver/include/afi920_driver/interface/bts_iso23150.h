@@ -76,6 +76,7 @@ typedef enum {
 typedef enum {
     BTS_IID_UNKNOWN                     = 0x00,
     BTS_IID_OTHER                       = 0x01,
+    BTS_IID_POTENTIALLY_MOVING_OBJECTS  = 0x02,
     BTS_IID_ROAD_OBJECT                 = 0x03,
     BTS_IID_STATIC_OBJECT               = 0x04,
     BTS_IID_FREE_SPACE_AREA_OBJECT      = 0x05,

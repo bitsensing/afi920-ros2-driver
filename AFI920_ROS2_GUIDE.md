@@ -1,7 +1,7 @@
 # AFI920 ROS 2 Driver — AI Integration Guide
 
 > **Who this is for:** AI agents, LLM-driven automation, and developers who need the fastest path to integrating the bitsensing AFI920 4D imaging radar into a ROS 2 system.  
-> **Driver version:** 2.2.0 · **Supported ROS 2:** Foxy (Ubuntu 20.04), Humble (Ubuntu 22.04), Jazzy (Ubuntu 24.04, aarch64) · **Arch:** x86_64, aarch64  
+> **Driver version:** 2.3.0 · **Supported ROS 2:** Foxy (Ubuntu 20.04), Humble (Ubuntu 22.04), Jazzy (Ubuntu 24.04, aarch64) · **Arch:** x86_64, aarch64  
 > **License:** BSD-3-Clause
 
 ---
@@ -27,7 +27,7 @@
 
 ## 1. What the Driver Does
 
-The AFI920 ROS 2 driver is a self-contained ROS 2 node with its own SOME/IP, E2E and ISO 23150 receivers; it does not depend on the AFI920 SDK. It connects to the radar over Ethernet and publishes four data topics at ~10 Hz:
+The AFI920 ROS 2 driver is a self-contained ROS 2 node with its own SOME/IP, E2E and ISO 23150 receivers; it does not depend on the AFI920 SDK. It connects to the radar over Ethernet and publishes four data topics at ~10 Hz, and a fifth with `publish_objects:=true`:
 
 | What you get | Topic | Type |
 |---|---|---|
@@ -35,8 +35,9 @@ The AFI920 ROS 2 driver is a self-contained ROS 2 node with its own SOME/IP, E2E
 | Full ISO 23150 detection data | `RDI` | `afi920_msgs/DetectionArray` |
 | Sensor health & fault status | `SHI` | `afi920_msgs/HealthInfo` |
 | Sensor performance & mounting pose | `SPI` | `afi920_msgs/SensorPerformance` |
+| Potentially moving objects (tracks), with `publish_objects:=true` | `PMOI` | `afi920_msgs/MovingObjectArray` |
 
-Topic names are relative to the node namespace (default `afi920`, so `PointCloud2` is `/afi920/PointCloud2`). In addition, it publishes a `detection_count` RViz overlay marker, the E2E verification result of each RDI/SHI/SPI message (one per scan on interface v1.2.0 RDI) on `E2E`, and broadcasts the sensor mounting pose (from SPI) as a TF transform `parent_frame_id → frame_id`. See [§6](#6-published-topics).
+`PMOI` is off by default and needs sensor interface v1.3.0 (firmware v3.1.3 or later, planned). Topic names are relative to the node namespace (default `afi920`, so `PointCloud2` is `/afi920/PointCloud2`). In addition, it publishes a `detection_count` RViz overlay marker, the E2E verification result of each RDI/SHI/SPI message (one per scan on interface v1.2.0 RDI) on `E2E`, and broadcasts the sensor mounting pose (from SPI) as a TF transform `parent_frame_id → frame_id`. See [§6](#6-published-topics).
 
 All data topics use `SensorDataQoS`. The driver supports TCP (default) and UDP transport, E2E CRC verification for sensor interface v1.0.x and v1.1.0+ (detected from received frames, no parameter), SOME/IP-TP segment reassembly, interface v1.2.0 RDI scan assembly from header and chunk messages, TF broadcast of the sensor pose, and runtime filter adjustment via `ros2 param set`.
 
@@ -58,7 +59,10 @@ afi920-ros2-driver/
 │   │       ├── FovSegment.msg      ← FoV blockage per angular segment
 │   │       ├── RecognisableObject.msg ← per-object-type detection range
 │   │       ├── ReferenceTarget.msg ← reference target characteristics
-│   │       └── E2eStatus.msg       ← per-message E2E verification result
+│   │       ├── E2eStatus.msg       ← per-message E2E verification result
+│   │       ├── MovingObjectArray.msg ← PMOI message with header
+│   │       ├── MovingObject.msg    ← single potentially moving object (track)
+│   │       └── ObjectClassification.msg ← PMOI classification slot
 │   └── afi920_driver/
 │       ├── src/afi920_node.cpp     ← main composable node
 │       ├── config/                 ← parameter YAML, afi920.rviz, multi_sensor.rviz, dds_profile.xml
@@ -193,6 +197,7 @@ Topic names are declared as relative names (e.g. `PointCloud2`), so the namespac
 | `/afi920/SPI` | `afi920_msgs/SensorPerformance` | SensorDataQoS | 10 Hz |
 | `/afi920/detection_count` | `visualization_msgs/Marker` | SensorDataQoS | 10 Hz |
 | `/afi920/E2E` | `afi920_msgs/E2eStatus` | SensorDataQoS | 30 Hz (RDI + SHI + SPI) |
+| `/afi920/PMOI` | `afi920_msgs/MovingObjectArray` | SensorDataQoS | 10 Hz (`publish_objects:=true` only) |
 
 `detection_count` is a `TEXT_VIEW_FACING` marker (`Pts: <n>`) for RViz overlay; it is always published alongside `PointCloud2`.
 
@@ -206,7 +211,9 @@ Topic names are declared as relative names (e.g. `PointCloud2`), so the namespac
 
 **PointCloud2XYZI:** published only when `publish_pointcloud_xyzi` is `true` (default `false`). It carries the points of `PointCloud2` with four FLOAT32 fields `x`, `y`, `z`, `intensity` (16 B/point), the same header and the same filters. Frames without points are not published on it. When `xyzi_pad_multiple` is above 1 (default 16), the point count is padded up to a multiple of it with points at `x = y = 0`, `z = +inf`, and `is_dense` is then `false`; consumers drop them as non-finite points. The topic is meant for Isaac ROS NITROS point cloud nodes; see [§5 Isaac ROS pipeline](#isaac-ros-pipeline-afi920_isaaclaunchpy).
 
-**Coordinate convention:** sensor-frame FLU (X forward, Y left, Z up) — REP-103 compliant.
+**PMOI:** published only when `publish_objects` is `true` (default `false`). The node connects to TCP port 30512 of the sensor in both `transport_mode` values (Event `0x8005`, E2E Data ID `0x60008005`, one SOME/IP message per PMOI message, no SOME/IP-TP) and retries a failed or lost connection with the backoff of the other TCP streams. The sensor accepts one PMOI client. Each message becomes one `MovingObjectArray` with up to 30 objects. Object position, orientation and size are in the vehicle coordinate system (ISO 8855, X forward, Y left, Z up) with the origin set by the sensor mounting offset (rear axle with the default offset), so `header.frame_id` is `parent_frame_id`; with `publish_tf:=true` the sensor pose TF connects it to `frame_id`. Every message is published with its `data_qualifier` (0 new tracker output; 1 no tracker output and no objects; 6 no new tracker output, with the objects and `timestamp_measurement_ns` of the previous message, not a new measurement). With DataQualifier 6, `message_counter` is the scan number of the message and equals the previous one only when the sensor sends the same message again. The E2E check of each message is carried in `MovingObjectArray` and is not published on `E2E`; `validate_e2e` and `e2e_strict` apply as on the other streams. See [§9](#afi920_msgsmovingobjectarray--pmoi-objects).
+
+**Coordinate convention:** sensor-frame FLU (X forward, Y left, Z up) — REP-103 compliant. `PMOI` objects are in vehicle coordinates (see above).
 
 ---
 
@@ -235,6 +242,7 @@ Parameters marked "not dynamic" are read once at startup. `ros2 param set` on th
 | `publish_performance` | bool | `true` | Publish `SPI` topic |
 | `publish_pointcloud_xyzi` | bool | `false` | Publish `PointCloud2XYZI` (x/y/z/intensity, 16 B/point) |
 | `xyzi_pad_multiple` | int | `16` | Pad `PointCloud2XYZI` to a multiple of this point count with `z = +inf` points; `0` or `1` turns padding off |
+| `publish_objects` | bool | `false` | Publish `PMOI` (connects to sensor TCP port 30512 in both transport modes) |
 
 ### TF (not dynamic)
 
@@ -284,6 +292,7 @@ ros2 launch afi920_driver afi920.launch.py \
     publish_performance:=true \
     publish_pointcloud_xyzi:=false \
     xyzi_pad_multiple:=16 \
+    publish_objects:=false \
     validate_e2e:=true \
     e2e_strict:=false \
     config_file:=""
@@ -340,6 +349,7 @@ Shared across all four sensors:
 | `e2e_strict` | `false` | Drop frames on E2E Length/Data ID mismatch |
 | `parent_frame` | `base_link` | Common parent TF frame; each pose is broadcast as `parent_frame → <pos>_frame` |
 | `publish_tf` | `true` | Broadcast each sensor's mounting pose (from SPI) as TF |
+| `publish_objects` | `false` | Publish each sensor's `PMOI` topic |
 | `config_file` | `""` | Path to a YAML config file (e.g. `config/multi_sensor.yaml`). When set, the nodes take their parameters only from this file and the other arguments (`<pos>_ip`, `transport_mode`, …) are not applied |
 
 `publish_detections`, `publish_health`, and `publish_performance` are hard-wired to `true` for every sensor in this launch file (not exposed as arguments). To toggle them, use a `config_file`.
@@ -589,6 +599,79 @@ Message loss is counted from `missing_before`. The count also includes cycles th
 
 On interface v1.2.0 one `E2eStatus` is published per RDI scan, because all header and chunk messages of a scan share one E2E Counter. `result` is the worst result of those messages (CRC mismatch, then CRC zero, then OK), and `length_ok` / `data_id_ok` are false when any message failed the check. A message dropped by `e2e_strict` is reported on its own with `data_published` false. A scan without any header message is reported with `data_published` false and `message_counter` 0.
 
+### `afi920_msgs/MovingObjectArray` — PMOI objects
+
+```
+std_msgs/Header header               # frame_id = parent_frame_id (vehicle coordinates)
+uint8  sensor_id
+uint32 message_counter               # scan number of the frame; equals the RDI message_counter of the same frame
+uint64 timestamp_measurement_ns      # time of the object states (ns). DataQualifier 0: measurement time of the
+                                     # scan the tracks reflect, about two scans (200 ms) before the message_counter
+                                     # scan. 1: measurement start of the message_counter scan. 6: kept from the
+                                     # previous tracker output
+uint8  data_qualifier                # 0=normal (new tracker output)
+                                     # 1=not_available (no tracker output after start-up or a tracker reset, no objects)
+                                     # 6=invalid (no new tracker output: objects and timestamp repeat the previous
+                                     #   message; message_counter repeats only when the same message is sent again)
+                                     # 2-5 are not sent
+
+uint8  motion_type                   # 0=relative (always)
+uint16 max_objects                   # RecognisedPMOCapability (30)
+uint8  recognised_pmo_status         # always 0
+
+uint8  e2e_result                    # E2eStatus RESULT_*: 0=ok  1=crc_mismatch  2=crc_zero  3=not_checked
+bool   e2e_length_ok
+bool   e2e_data_id_ok                # E2E Data ID is 0x60008005
+uint32 e2e_counter                   # send cycle; equals the RDI/SHI/SPI E2E Counter of that cycle
+uint32 missing_before                # E2E Counter values skipped since the previous PMOI message
+bool   sensor_restarted              # E2E Counter decreased
+afi920_msgs/MovingObject[] objects   # up to 30
+```
+
+`missing_before` also counts cycles in which the sensor sent no PMOI message, so it is an upper bound of lost messages. A message dropped by `e2e_strict` or shorter than the 30-byte PMOI header is not published and is logged.
+
+### `afi920_msgs/MovingObject`
+
+```
+# Status
+float32 existence_probability   # % (always 100)
+uint8   object_id               # tracker slot number, kept while the track exists; a slot freed by a
+                                # lost track can be reused by a new track (its age starts again)
+uint8   object_grouping_id      # always 0
+float32 age                     # s, track lifetime in scans x 0.1; saturates at 25.5 s
+uint8   measurement_status      # 0=measured  2=predicted (1, 3, 4, 5 are not sent)
+
+# Classification (num_classifications is always 0, every slot 0)
+uint8   num_classifications
+afi920_msgs/ObjectClassification[5] classifications
+
+# Position (vehicle coordinates)
+uint8   reference_point         # always 0
+float32 position_x / position_y / position_z                    # m
+float32 position_error_x / position_error_y / position_error_z  # always 0
+
+float32 orientation_yaw         # rad, track heading
+float32 bounding_box_length / bounding_box_width / bounding_box_height  # m
+
+# Dynamics
+float32 velocity_x / velocity_y # m/s, track velocity (motion_type 0: relative to the ego vehicle)
+float32 velocity_z              # always 0
+float32 velocity_error_x / velocity_error_y / velocity_error_z              # always 0
+float32 acceleration_x / acceleration_y / acceleration_z                    # always 0
+float32 acceleration_error_x / acceleration_error_y / acceleration_error_z  # always 0
+uint8   movement_status         # 0=moving  1=stopped  2=stationary
+
+float32 radar_cross_section     # dB, uncorrected track signal strength; not dBsm and not
+                                # comparable with the RDI radar_cross_section
+```
+
+### `afi920_msgs/ObjectClassification`
+
+```
+uint8 classification_type       # CT_CAR=0 ... CT_WHEELCHAIR=13 (ISO 23150 A.2.12)
+uint8 confidence                # 0-100 %
+```
+
 ---
 
 ## 10. PointCloud2 Field Reference
@@ -708,6 +791,7 @@ Output includes: SOME/IP header, E2E CRC result and matched format, RDI header f
 | 30509 | TCP/UDP | ← | RDI — point cloud (Event ID `0x8002`; interface v1.2.0 adds chunk Events `0x8100`–`0x814B`) |
 | 30510 | TCP/UDP | ← | SHII — health info (Event ID `0x8003`) |
 | 30511 | TCP/UDP | ← | SPI — performance info (Event ID `0x8004`) |
+| 30512 | TCP | ← | PMOI — potentially moving objects (Event ID `0x8005`; fixed port, `publish_objects:=true` only) |
 | 30501 | UDP | → | CSII vehicle input (`live_data_check.py` only; UDP on v1.1.0+) |
 | 30520 | UDP | ↔ | Discovery (`live_data_check.py` only) |
 
@@ -717,6 +801,7 @@ Output includes: SOME/IP header, E2E CRC result and matched format, RDI header f
 | RDI | 512 KB | 400 KB |
 | SHII | 4 KB | 4 KB |
 | SPI | 4 KB | 4 KB |
+| PMOI | 64 KB | — (TCP only) |
 
 **Protocol stack:**
 ```
@@ -733,18 +818,19 @@ TCP / UDP
 
 **Sensor interface compatibility:** the format is detected from received frames; no parameter selects it.
 
-| Item | Interface v1.0.x | Interface v1.1.0 | Interface v1.2.0 |
-|------|------------------|------------------|------------------|
-| Sensor firmware | v3.0.0 – v3.1.0 | v3.1.1 | v3.1.2 |
-| RDI detections per scan | Capability 4096 or 8192 (driver accepts up to 8192) | 2048 | 2048 (EntitiesPerChunk 27, up to 76 chunks) |
-| E2E CRC field (bytes 0–7) | CRC-64/XZ over header bytes 8–19 and the payload | bytes 0–3 = 0, bytes 4–7 = IEEE 802.3 CRC-32 over the payload | Same as v1.1.0 |
-| RDI framing | One Event `0x8002` message per scan, SOME/IP-TP over UDP | Same as v1.0.x | SOME/IP Interface Version `0x02`: header A (`0x8002`), chunk k (`0x8100`+k, k = 0–75), header B (`0x8002`); no SOME/IP-TP |
-| RDI E2E Data ID | `0x60008002` | `0x60008002` | `0x60008002` for both headers, `0x60008100`+k for chunk k |
-| Config API frame | SOME/IP header + JSON | SOME/IP header + E2E header + JSON | Same as v1.1.0 |
-| Stream destination at startup | Applied with `SetNetworkConfig` once at node start (a sensor powered on later needs a node restart) | Read with `GetNetworkConfig`; differences are logged and the sensor is not changed | Same as v1.1.0 |
-| Field meanings that differ | `existence_probability` markers 100/60/40; DataQualifier 0/5/6; SHII operation mode `150` can occur; 1 input signal status; E2E Counter per stream from 1 on each TCP connection | `existence_probability` = probability × 100 (augmented 95/90); DataQualifier 0/1/6; 4 input signal statuses | See §9 |
-| Message loss detection | E2E Counter | E2E Counter | E2E Counter (shared by all messages of a scan) |
-| Frames excluded from `PointCloud2` | DataQualifier 1 and 6 (5 = test mode is published) | DataQualifier 1 and 6 | DataQualifier 1 and 6 (from the header message) |
+| Item | Interface v1.0.x | Interface v1.1.0 | Interface v1.2.0 | Interface v1.3.0 |
+|------|------------------|------------------|------------------|------------------|
+| Sensor firmware | v3.0.0 – v3.1.0 | v3.1.1 | v3.1.2 | v3.1.3 (planned) |
+| RDI detections per scan | Capability 4096 or 8192 (driver accepts up to 8192) | 2048 | 2048 (EntitiesPerChunk 27, up to 76 chunks) | Same as v1.2.0 |
+| E2E CRC field (bytes 0–7) | CRC-64/XZ over header bytes 8–19 and the payload | bytes 0–3 = 0, bytes 4–7 = IEEE 802.3 CRC-32 over the payload | Same as v1.1.0 | Same as v1.1.0 |
+| RDI framing | One Event `0x8002` message per scan, SOME/IP-TP over UDP | Same as v1.0.x | SOME/IP Interface Version `0x02`: header A (`0x8002`), chunk k (`0x8100`+k, k = 0–75), header B (`0x8002`); no SOME/IP-TP | Same as v1.2.0 |
+| RDI E2E Data ID | `0x60008002` | `0x60008002` | `0x60008002` for both headers, `0x60008100`+k for chunk k | Same as v1.2.0 |
+| Config API frame | SOME/IP header + JSON | SOME/IP header + E2E header + JSON | Same as v1.1.0 | Same as v1.1.0 |
+| Stream destination at startup | Applied with `SetNetworkConfig` once at node start (a sensor powered on later needs a node restart) | Read with `GetNetworkConfig`; differences are logged and the sensor is not changed | Same as v1.1.0 | Same as v1.1.0 |
+| Field meanings that differ | `existence_probability` markers 100/60/40; DataQualifier 0/5/6; SHII operation mode `150` can occur; 1 input signal status; E2E Counter per stream from 1 on each TCP connection | `existence_probability` = probability × 100 (augmented 95/90); DataQualifier 0/1/6; 4 input signal statuses | See §9 | Same as v1.2.0 |
+| Message loss detection | E2E Counter | E2E Counter | E2E Counter (shared by all messages of a scan) | Same as v1.2.0 |
+| Frames excluded from `PointCloud2` | DataQualifier 1 and 6 (5 = test mode is published) | DataQualifier 1 and 6 | DataQualifier 1 and 6 (from the header message) | Same as v1.2.0 |
+| PMOI (`publish_objects`) | Not available | Not available | Not available | TCP 30512, Event `0x8005`, E2E Data ID `0x60008005`, up to 30 objects |
 
 On interface v1.1.0+, changing the stream protocol, port, or destination requires diagnostic mode, `SetNetworkConfig`, and a sensor restart. The driver does not perform these steps.
 
@@ -786,6 +872,8 @@ must use its own host ports; see [§8 Ports](#ports).
 | `connect to ... failed -- retrying` with the default ports | Stream ports are set per sensor and can differ from the defaults 30509–30511 → read `detection_port`, `health_port`, `performance_port` with SDK `GetNetworkConfig` or Discovery and set `data_port`, `shi_port`, `spi_port` |
 | `connected` followed at once by `connection ... lost -- reconnecting`, repeating | Another client holds the stream port. The sensor accepts one TCP client per stream channel and resets further connections → stop the other client (another driver instance, tool or host) |
 | `RDI scan ... partial` warning | Interface v1.2.0 chunk messages missing → the scan is published with the detections that arrived. Over UDP the cause can be network loss (try `transport_mode:=tcp`); on both transports the sensor leaves out chunks it cannot send within its send window |
+| `PMOI connect to ... failed -- retrying` with `publish_objects:=true` | The sensor does not send PMOI: firmware older than v3.1.3, or the sensor did not open TCP 30512 in this boot → check the firmware version. The Discovery response of the sensor (SDK) carries `objects_port` 30512 only in a boot that opened PMOI |
+| `PMOI` objects do not line up with `PointCloud2` in RViz | `PMOI` is in `parent_frame_id` (vehicle coordinates), `PointCloud2` in `frame_id` → keep `publish_tf` and `publish_performance` at `true` and set the Fixed Frame to `parent_frame_id` |
 | Multi-sensor: topics missing | Verify each `<pos>_ip` is reachable and namespaces differ. Nodes without a sensor keep retrying; launch only the sensors you have with `afi920.launch.py` |
 | `colcon build` fails | Build `afi920_msgs` first; check `$ROS_DISTRO` is sourced |
 | `host_ip:=auto` picks wrong NIC | Set `host_ip:=192.168.10.100` explicitly |
@@ -799,6 +887,7 @@ must use its own host ports; see [§8 Ports](#ports).
 BUILD   → colcon build --packages-select afi920_msgs afi920_driver
 LAUNCH  → ros2 launch afi920_driver afi920.launch.py sensor_ip:=<IP>
 TOPICS  → /afi920/PointCloud2  /afi920/RDI  /afi920/SHI  /afi920/SPI  /afi920/E2E
+          /afi920/PMOI (publish_objects:=true)
 TUNE    → ros2 param set /afi920/afi920_driver min_range 1.0   (live)
 MULTI   → ros2 launch afi920_driver multi_sensor.launch.py front_ip:=... rear_ip:=...
 VERIFY  → python3 tools/live_data_check.py [IP] [--duration N]

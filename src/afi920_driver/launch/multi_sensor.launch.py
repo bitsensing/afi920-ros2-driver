@@ -9,6 +9,7 @@ Result topics per sensor:
     /<namespace>/RDI
     /<namespace>/SHI
     /<namespace>/SPI
+    /<namespace>/PMOI         (publish_objects:=true)
 
 Usage:
     # Default 4 sensors:
@@ -38,6 +39,7 @@ def generate_launch_description():
     e2e_strict = LaunchConfiguration('e2e_strict')
     parent_frame = LaunchConfiguration('parent_frame')
     publish_tf = LaunchConfiguration('publish_tf')
+    publish_objects = LaunchConfiguration('publish_objects')
     config_file = LaunchConfiguration('config_file')
     has_config = PythonExpression(["'", config_file, "' != ''"])
     dds_profile = os.path.join(
@@ -65,6 +67,9 @@ def generate_launch_description():
                                           'broadcast as parent_frame -> <pos>_frame'),
         DeclareLaunchArgument('publish_tf', default_value='true',
                               description='Broadcast each sensor mounting pose (from SPI) as TF'),
+        DeclareLaunchArgument('publish_objects', default_value='false',
+                              description='Publish each sensor PMOI topic (potentially '
+                                          'moving objects from sensor TCP 30512)'),
         DeclareLaunchArgument(
             'config_file', default_value='',
             description='Path to YAML config file (other arguments are then ignored)'),
@@ -110,6 +115,7 @@ def generate_launch_description():
                 'publish_detections': True,
                 'publish_health': True,
                 'publish_performance': True,
+                'publish_objects': publish_objects,
                 'transport_mode': transport_mode,
                 'validate_e2e': validate_e2e,
                 'e2e_strict': e2e_strict,

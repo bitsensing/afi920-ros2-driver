@@ -15,6 +15,7 @@ radar_front:
       publish_detections: true
       publish_health: true
       publish_performance: true
+      publish_objects: false
       validate_e2e: true
       e2e_strict: false
 
@@ -26,6 +27,7 @@ radar_rear:
       publish_detections: true
       publish_health: true
       publish_performance: true
+      publish_objects: false
       validate_e2e: true
       e2e_strict: false
 
@@ -37,6 +39,7 @@ radar_left:
       publish_detections: true
       publish_health: true
       publish_performance: true
+      publish_objects: false
       validate_e2e: true
       e2e_strict: false
 
@@ -48,5 +51,6 @@ radar_right:
       publish_detections: true
       publish_health: true
       publish_performance: true
+      publish_objects: false
       validate_e2e: true
       e2e_strict: false

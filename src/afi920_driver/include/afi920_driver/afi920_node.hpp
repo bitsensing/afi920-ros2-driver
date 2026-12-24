@@ -17,6 +17,8 @@
  *   <ns>/SHI          afi920_msgs/HealthInfo         (sensor health)
  *   <ns>/SPI          afi920_msgs/SensorPerformance  (sensor performance)
  *   <ns>/E2E          afi920_msgs/E2eStatus          (E2E verdict per RDI/SHI/SPI message)
+ *   <ns>/PMOI         afi920_msgs/MovingObjectArray  (potentially moving objects from
+ *                                                    TCP 30512; publish_objects only)
  */
 
 #ifndef AFI920_DRIVER__AFI920_NODE_HPP_
@@ -50,6 +52,7 @@
 #include <afi920_msgs/msg/detection_array.hpp>
 #include <afi920_msgs/msg/e2e_status.hpp>
 #include <afi920_msgs/msg/health_info.hpp>
+#include <afi920_msgs/msg/moving_object_array.hpp>
 #include <afi920_msgs/msg/sensor_performance.hpp>
 
 #include "afi920_driver/radar_types.hpp"
@@ -59,6 +62,7 @@
 #include "afi920_driver/transport/udp_receiver.hpp"
 #include "afi920_driver/someip/e2e.hpp"
 #include "afi920_driver/someip/someip_parser.hpp"
+#include "afi920_driver/parsers/pmoi_parser.hpp"
 #include "afi920_driver/parsers/rdi_assembler.hpp"
 #include "afi920_driver/parsers/rdi_parser.hpp"
 #include "afi920_driver/parsers/shi_parser.hpp"
@@ -101,6 +105,7 @@ private:
     bool publish_health_;
     bool publish_performance_;
     bool publish_pointcloud_xyzi_;
+    bool publish_objects_;
     uint32_t xyzi_pad_multiple_;
     std::string transport_mode_;
     std::atomic<bool> validate_e2e_{true};
@@ -110,6 +115,7 @@ private:
     std::unique_ptr<StreamReceiver> rdi_receiver_;
     std::unique_ptr<StreamReceiver> shi_receiver_;
     std::unique_ptr<StreamReceiver> spi_receiver_;
+    std::unique_ptr<StreamReceiver> pmoi_receiver_;  // TCP 30512 in both transport modes
 
     // --- Protocol ---
     SomeipTpReassembler rdi_tp_;
@@ -118,11 +124,13 @@ private:
     RdiParser rdi_parser_;
     ShiParser shi_parser_;
     SpiParser spi_parser_;
+    PmoiParser pmoi_parser_;
 
     // --- Threads ---
     std::unique_ptr<std::thread> rdi_thread_;
     std::unique_ptr<std::thread> shi_thread_;
     std::unique_ptr<std::thread> spi_thread_;
+    std::unique_ptr<std::thread> pmoi_thread_;
     std::atomic<bool> running_{false};
 
     // --- ROS2 Components ---
@@ -135,6 +143,7 @@ private:
     rclcpp::Publisher<afi920_msgs::msg::HealthInfo>::SharedPtr pub_shi_;
     rclcpp::Publisher<afi920_msgs::msg::SensorPerformance>::SharedPtr pub_spi_;
     rclcpp::Publisher<afi920_msgs::msg::E2eStatus>::SharedPtr pub_e2e_;
+    rclcpp::Publisher<afi920_msgs::msg::MovingObjectArray>::SharedPtr pub_pmoi_;
     rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pub_marker_;
 
     // --- TF: parent_frame -> frame_id from the SPI sensor mounting pose, sent on
@@ -152,9 +161,11 @@ private:
     E2eCounterTracker rdi_counter_;
     E2eCounterTracker shi_counter_;
     E2eCounterTracker spi_counter_;
+    E2eCounterTracker pmoi_counter_;
 
     // --- Diagnostics ---
     uint32_t rdi_diag_count_{0};
+    uint64_t pmoi_message_count_{0};   // PMOI thread only
     bool rdi_chunked_seen_{false};     // RDI thread only
     std::atomic<uint8_t> e2e_format_{static_cast<uint8_t>(E2eCrcFormat::kUnknown)};
 
@@ -162,11 +173,13 @@ private:
     void rdi_thread_func();
     void shi_thread_func();
     void spi_thread_func();
+    void pmoi_thread_func();
 
     // --- Datagram Processing ---
     void process_rdi_datagram(const uint8_t* data, size_t len);
     void process_shi_datagram(const uint8_t* data, size_t len);
     void process_spi_datagram(const uint8_t* data, size_t len);
+    void process_pmoi_message(const uint8_t* data, size_t len);
     void process_rdi_chunked(const uint8_t* data, size_t len, const SomeipHeader& hdr);
     void on_rdi_scan(RdiScan& scan);
     void count_rdi_loss(const E2eVerdict& verdict);
@@ -185,12 +198,13 @@ private:
     void on_rdi_frame(const RdiFrame& frame, const E2eVerdict& verdict);
     void on_shi_message(const ShiMessage& msg, const E2eVerdict& verdict);
     void on_spi_message(const SpiMessage& msg, const E2eVerdict& verdict);
+    void on_pmoi_frame(const PmoiFrame& frame, const E2eVerdict& verdict);
 
     // --- Parameter Management ---
     rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr params_cb_handle_;
     void declare_parameters();
 
-    /// Connect or bind one receiver at startup and log the result.
+    /// Connect (TCP) or bind (UDP) one receiver at startup and log the result.
     bool connect_receiver(StreamReceiver& rx, const char* name, int port);
     /// Log connect, loss and failed reconnects of a TCP receiver.
     void track_connection(StreamReceiver& rx, const char* name, int port,

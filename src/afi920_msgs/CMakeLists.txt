@@ -24,6 +24,10 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/SensorPerformance.msg"
   # E2E verification result of RDI / SHII / SPI
   "msg/E2eStatus.msg"
+  # PMOI (Potentially Moving Object Interface)
+  "msg/ObjectClassification.msg"
+  "msg/MovingObject.msg"
+  "msg/MovingObjectArray.msg"
   DEPENDENCIES std_msgs sensor_msgs
 )
 

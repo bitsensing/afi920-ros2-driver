@@ -15,6 +15,7 @@
 #include "afi920_driver/interface/AFI920/bts_iso23150_rdi.h"
 #include "afi920_driver/interface/AFI920/bts_iso23150_shi.h"
 #include "afi920_driver/interface/AFI920/bts_iso23150_spi.h"
+#include "afi920_driver/interface/AFI920/bts_iso23150_pmoi.h"
 
 namespace afi920_driver {
 
@@ -35,5 +36,15 @@ using ShiMessage = bts_shi_message_t;
 
 /// SPI message (direct C struct usage)
 using SpiMessage = bts_spi_message_t;
+
+/**
+ * @brief PMOI frame
+ *
+ * The `objects` pointer in `message` points into `objects_storage`.
+ */
+struct PmoiFrame {
+    bts_pmoi_message_t message{};
+    std::vector<bts_pmoi_object_t> objects_storage;
+};
 
 }  // namespace afi920_driver

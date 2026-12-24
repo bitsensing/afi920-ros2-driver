@@ -3,7 +3,7 @@
  * @file e2e.hpp
  * @brief E2E header (20 bytes, big-endian) parsing and CRC validation.
  *
- * RDI/SHII/SPI payloads carry a 20-byte E2E header between the SOME/IP
+ * RDI/SHII/SPI/PMOI payloads carry a 20-byte E2E header between the SOME/IP
  * header and the ISO 23150 payload. Two CRC formats exist on the wire and
  * are told apart per frame:
  *
@@ -36,6 +36,7 @@ static constexpr uint32_t kE2eDataIdCsii = 0x60008001u;
 static constexpr uint32_t kE2eDataIdRdi = 0x60008002u;
 static constexpr uint32_t kE2eDataIdShii = 0x60008003u;
 static constexpr uint32_t kE2eDataIdSpi = 0x60008004u;
+static constexpr uint32_t kE2eDataIdPmoi = 0x60008005u;
 
 /// Data ID of an Event: 0x6000 << 16 | Event ID. The v1.2.0 RDI chunk k uses
 /// e2e_data_id(0x8100 + k).

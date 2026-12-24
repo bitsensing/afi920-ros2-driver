@@ -36,6 +36,7 @@ add_library(afi920_driver_lib SHARED
   src/rdi_assembler.cpp
   src/shi_parser.cpp
   src/spi_parser.cpp
+  src/pmoi_parser.cpp
 )
 target_include_directories(afi920_driver_lib PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -142,6 +143,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_spi_parser test/test_spi_parser.cpp)
   target_link_libraries(test_spi_parser afi920_driver_lib)
+
+  ament_add_gtest(test_pmoi_parser test/test_pmoi_parser.cpp)
+  target_link_libraries(test_pmoi_parser afi920_driver_lib)
 
   # Loopback only: parameter changes and TCP reconnect without a sensor.
   ament_add_gtest(test_node_runtime test/test_node_runtime.cpp TIMEOUT 60)
