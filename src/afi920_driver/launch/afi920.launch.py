@@ -121,7 +121,7 @@ def generate_launch_description():
         DeclareLaunchArgument('xyzi_pad_multiple', default_value='16',
                               description='Pad PointCloud2XYZI to a multiple of this '
                                           'point count with z=+inf points (0: off)'),
-        DeclareLaunchArgument('publish_objects', default_value='false',
+        DeclareLaunchArgument('publish_objects', default_value='true',
                               description='Publish PMOI topic (potentially moving objects '
                                           'from sensor TCP 30512)'),
         DeclareLaunchArgument('transport_mode', default_value='tcp',

@@ -240,7 +240,7 @@ void Afi920Node::declare_parameters()
     this->declare_parameter<bool>("publish_performance", true);
     this->declare_parameter<bool>("publish_pointcloud_xyzi", false);
     this->declare_parameter<int>("xyzi_pad_multiple", 16);
-    this->declare_parameter<bool>("publish_objects", false);
+    this->declare_parameter<bool>("publish_objects", true);
     this->declare_parameter<std::string>("transport_mode", "tcp");
     this->declare_parameter<bool>("validate_e2e", true);
     this->declare_parameter<bool>("e2e_strict", false);

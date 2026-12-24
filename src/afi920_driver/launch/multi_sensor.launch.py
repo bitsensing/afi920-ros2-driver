@@ -67,7 +67,7 @@ def generate_launch_description():
                                           'broadcast as parent_frame -> <pos>_frame'),
         DeclareLaunchArgument('publish_tf', default_value='true',
                               description='Broadcast each sensor mounting pose (from SPI) as TF'),
-        DeclareLaunchArgument('publish_objects', default_value='false',
+        DeclareLaunchArgument('publish_objects', default_value='true',
                               description='Publish each sensor PMOI topic (potentially '
                                           'moving objects from sensor TCP 30512)'),
         DeclareLaunchArgument(

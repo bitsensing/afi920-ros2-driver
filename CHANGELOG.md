@@ -8,16 +8,16 @@ All notable changes to the AFI920 ROS 2 Driver will be documented in this file.
 
 ### PMOI Topic (Potentially Moving Objects)
 
-The driver can publish the potentially moving objects (tracks) that sensors on interface 1.3.0 (firmware v3.1.3, planned) send on TCP 30512. It is off by default, and existing topics, message types and parameters are unchanged.
+The driver can publish the potentially moving objects (tracks) that sensors on interface 1.3.0 (supported by a future firmware release) send on TCP 30512. It is on by default, and existing topics, message types and parameters are unchanged.
 
-- **PMOI topic** — With the new parameter `publish_objects` (default `false`), the driver connects to TCP port 30512 of the sensor (Event `0x8005`) in both `transport_mode` values and publishes `<ns>/PMOI` (`afi920_msgs/MovingObjectArray`) at 10 Hz. A connection that fails or drops is retried with the backoff of the other TCP streams (1 s doubling to 30 s). The sensor accepts one PMOI client.
+- **PMOI topic** — With the new parameter `publish_objects` (default `true`), the driver connects to TCP port 30512 of the sensor (Event `0x8005`) in both `transport_mode` values and publishes `<ns>/PMOI` (`afi920_msgs/MovingObjectArray`) at 10 Hz. A connection that fails or drops is retried with the backoff of the other TCP streams (1 s doubling to 30 s). The sensor accepts one PMOI client.
 - **New messages** — `afi920_msgs/MovingObjectArray`, `afi920_msgs/MovingObject` and `afi920_msgs/ObjectClassification`. Object position, orientation and size are in the vehicle coordinate system (ISO 8855, X forward, Y left, Z up), so `header.frame_id` is `parent_frame_id`. The sensor sends up to 30 objects. Classification, position and velocity errors, acceleration and `velocity_z` are always 0.
 - **DataQualifier** — Every message is published with `data_qualifier`: 0 is a new tracker output, 1 carries no objects (no tracker output after start-up or a tracker reset), and 6 is not a new measurement: its objects and `timestamp_measurement_ns` repeat the previous message, while `message_counter` is the scan number of the message and repeats only when the sensor sends the same message again.
 - **E2E** — The E2E header of each PMOI message (Data ID `0x60008005`) is checked under `validate_e2e` and `e2e_strict` like the other streams, and a CRC mismatch does not drop the message. The result, the E2E Counter and the number of skipped counter values are fields of `MovingObjectArray`. The `E2E` topic and `E2eStatus.msg` are unchanged.
-- **afi920.launch.py, multi_sensor.launch.py, config.yaml, default_params.yaml, multi_sensor.yaml** — Gain `publish_objects` (default `false`).
+- **afi920.launch.py, multi_sensor.launch.py, config.yaml, default_params.yaml, multi_sensor.yaml** — Gain `publish_objects` (default `true`).
 - **Vendored interface headers** — New `bts_iso23150_pmoi.h` with the PMOI layout (header 30 B, object 116 B), and `BTS_IID_POTENTIALLY_MOVING_OBJECTS` (0x02) in `bts_iso23150.h`.
 
-Firmware older than v3.1.3 does not accept connections on TCP 30512. With `publish_objects` set, the driver then keeps retrying and logs each attempt; the other topics are not affected.
+Firmware without PMOI support does not accept connections on TCP 30512. The driver then logs one warning and keeps retrying in the background; the other topics are not affected.
 
 ---
 

@@ -236,7 +236,7 @@ PointCloud2의 Cartesian 좌표 `(x, y, z)`는 sensor frame 기준 **FLU** `(X f
 
 ## PMOI Objects
 
-`publish_objects:=true`이면 드라이버는 센서의 TCP 30512 포트에 접속하여 PMOI 메시지(Event `0x8005`)를 `PMOI` 토픽에 `afi920_msgs/MovingObjectArray`로 발행합니다. `transport_mode`와 무관하게 TCP로 접속하며, 재접속 규칙은 다른 TCP 스트림과 같습니다. 센서 인터페이스 v1.3.0(펌웨어 v3.1.3 이후)이 필요합니다.
+`publish_objects`가 켜져 있으면(기본값) 드라이버는 센서의 TCP 30512 포트에 접속하여 PMOI 메시지(Event `0x8005`)를 `PMOI` 토픽에 `afi920_msgs/MovingObjectArray`로 발행합니다. `transport_mode`와 무관하게 TCP로 접속하며, 재접속 규칙은 다른 TCP 스트림과 같습니다. 센서 인터페이스 v1.3.0(추후 펌웨어에서 지원 예정)이 필요합니다.
 
 ```bash
 ros2 launch afi920_driver afi920.launch.py sensor_ip:=192.168.10.150 publish_objects:=true
@@ -277,7 +277,7 @@ ros2 topic echo /afi920/PMOI --once
 | `publish_performance` | bool | `true` | No | `SPI` 토픽 발행 여부 |
 | `publish_pointcloud_xyzi` | bool | `false` | No | `PointCloud2XYZI` 토픽 발행 여부 |
 | `xyzi_pad_multiple` | int | `16` | No | `PointCloud2XYZI` 점 개수를 이 값의 배수로 맞추도록 `z = +inf` 점을 채움 (`0` 또는 `1`: 채우지 않음) |
-| `publish_objects` | bool | `false` | No | `PMOI` 토픽 발행 여부 (센서 TCP 30512 포트에 접속) |
+| `publish_objects` | bool | `true` | No | `PMOI` 토픽 발행 여부 (센서 TCP 30512 포트에 접속) |
 
 ### 네트워크 및 설정 파라미터
 
@@ -298,7 +298,7 @@ ros2 topic echo /afi920/PMOI --once
 
 | 항목 | 인터페이스 v1.0.x | 인터페이스 v1.1.0 | 인터페이스 v1.2.0 | 인터페이스 v1.3.0 |
 |------|------------------|------------------|------------------|------------------|
-| 센서 펌웨어 | v3.0.0 – v3.1.0 | v3.1.1 | v3.1.2 | v3.1.3 (예정) |
+| 센서 펌웨어 | v3.0.0 – v3.1.0 | v3.1.1 | v3.1.2 | 추후 지원 예정 |
 | RDI/SHI/SPI E2E CRC | CRC-64/XZ | 본문 대상 IEEE 802.3 CRC-32 | 본문 대상 IEEE 802.3 CRC-32 | v1.2.0과 같습니다 |
 | RDI 프레이밍 | 스캔당 메시지 1건 (UDP는 SOME/IP-TP 분할) | 스캔당 메시지 1건 (UDP는 SOME/IP-TP 분할) | 스캔당 헤더 A, 묶음 메시지(Event `0x8100`+k), 헤더 B. 메시지마다 E2E 헤더를 두며 SOME/IP-TP를 쓰지 않습니다 | v1.2.0과 같습니다 |
 | RDI의 `E2E` 토픽 | 메시지당 1건 | 메시지당 1건 | 스캔당 1건 (구성 메시지 중 최악 판정) | v1.2.0과 같습니다 |
@@ -345,7 +345,7 @@ ros2 launch afi920_driver afi920.launch.py namespace:=radar_rear  sensor_ip:=192
 /radar_front/SPI            /radar_rear/SPI
 ```
 
-`publish_objects:=true`이면 각 노드는 `/<namespace>/PMOI`도 발행합니다. `multi_sensor.launch.py`는 `publish_objects` 인자(기본 `false`)를 4개 노드에 함께 전달합니다.
+`publish_objects:=true`이면 각 노드는 `/<namespace>/PMOI`도 발행합니다. `multi_sensor.launch.py`는 `publish_objects` 인자(기본 `true`)를 4개 노드에 함께 전달합니다.
 
 권장 사항:
 
@@ -458,7 +458,7 @@ DGX Spark(Ubuntu 24.04, aarch64, Jazzy)의 Isaac ROS 4.1에서 검증했습니�
 | `RDI scan ... partial` 경고 | 인터페이스 v1.2.0 묶음 메시지 누락. UDP 손실이거나, 센서가 송신 마감에 보내지 못한 묶음을 생략한 경우입니다(TCP와 UDP 모두) | 스캔은 수신한 검출만으로 발행됩니다. UDP에서 경고가 지속되면 `transport_mode:=tcp`를 시도하세요 |
 | 기본 포트에서 `connect to ... failed -- retrying` 반복 | 스트림 포트는 센서마다 설정되며 드라이버 기본값 30509–30511과 다를 수 있습니다 | 센서의 `detection_port`, `health_port`, `performance_port`를 SDK `GetNetworkConfig` 또는 Discovery로 확인하고 `data_port`, `shi_port`, `spi_port`를 그 값으로 지정하세요 |
 | `connected` 직후 `connection ... lost -- reconnecting` 반복 | 다른 클라이언트가 스트림 포트에 접속해 있습니다. 센서는 스트림 채널당 TCP 클라이언트 1개만 받고 추가 접속을 끊습니다 | 다른 클라이언트(다른 드라이버 인스턴스, 도구, 호스트)를 종료하세요 |
-| `publish_objects:=true`에서 `PMOI connect to ... failed -- retrying` 반복 | 센서가 PMOI를 송신하지 않습니다. 펌웨어가 v3.1.3 이전이거나, 센서가 이번 부팅에서 TCP 30512를 열지 않은 경우입니다 | 펌웨어 버전을 확인하세요. 센서의 Discovery 응답(SDK)은 PMOI를 연 부팅에서만 `objects_port` 30512를 싣습니다 |
+| `publish_objects`가 켜진 상태에서 `PMOI connect to ... failed -- retrying` 반복 | 센서가 PMOI를 송신하지 않습니다. 펌웨어가 PMOI를 지원하지 않거나(추후 펌웨어에서 지원 예정), 센서가 이번 부팅에서 TCP 30512를 열지 않은 경우입니다 | 펌웨어 버전을 확인하세요. 센서의 Discovery 응답(SDK)은 PMOI를 연 부팅에서만 `objects_port` 30512를 싣습니다 |
 | 멀티센서 토픽이 섞임 | namespace 또는 frame_id 중복 | 센서별로 고유한 `namespace`, `frame_id`를 사용하세요 |
 | Fixed Frame `base_link`에서 점군이 표시되지 않음 | `base_link`에서 센서 frame으로 가는 TF가 없음 | `publish_tf`와 `publish_performance`를 `true`로 유지하거나 변환을 직접 송출하세요 |
 | 센서 frame이 두 자세 사이를 오감 | 드라이버와 다른 노드가 같은 변환을 송출함 | 드라이버에 `publish_tf:=false`를 지정하세요 |

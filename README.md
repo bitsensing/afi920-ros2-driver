@@ -241,7 +241,7 @@ This follows the ROS standard coordinate convention defined in [REP-103](https:/
 
 ## PMOI Objects
 
-With `publish_objects:=true` the driver connects to TCP port 30512 of the sensor and publishes each PMOI message (Event `0x8005`) on `PMOI` as `afi920_msgs/MovingObjectArray`. The connection is TCP in both `transport_mode` values and is retried like the other TCP streams. The stream needs sensor interface v1.3.0 (firmware v3.1.3 or later).
+With `publish_objects` on (default) the driver connects to TCP port 30512 of the sensor and publishes each PMOI message (Event `0x8005`) on `PMOI` as `afi920_msgs/MovingObjectArray`. The connection is TCP in both `transport_mode` values and is retried like the other TCP streams. The stream needs sensor interface v1.3.0 (supported by a future firmware release).
 
 ```bash
 ros2 launch afi920_driver afi920.launch.py sensor_ip:=192.168.10.150 publish_objects:=true
@@ -282,7 +282,7 @@ The message definitions are listed in the [integration guide](AFI920_ROS2_GUIDE.
 | `publish_performance` | bool | `true` | No | Enable publishing on the `SPI` topic |
 | `publish_pointcloud_xyzi` | bool | `false` | No | Enable publishing on the `PointCloud2XYZI` topic |
 | `xyzi_pad_multiple` | int | `16` | No | Pad `PointCloud2XYZI` to a multiple of this point count with `z = +inf` points (`0` or `1`: no padding) |
-| `publish_objects` | bool | `false` | No | Enable publishing on the `PMOI` topic (connects to sensor TCP port 30512) |
+| `publish_objects` | bool | `true` | No | Enable publishing on the `PMOI` topic (connects to sensor TCP port 30512) |
 
 ### Network and Configuration Parameters
 
@@ -303,7 +303,7 @@ The driver supports AFI920 interface v1.0.x, v1.1.0, v1.2.0 and v1.3.0 without e
 
 | Item | Interface v1.0.x | Interface v1.1.0 | Interface v1.2.0 | Interface v1.3.0 |
 |------|------------------|------------------|------------------|------------------|
-| Sensor firmware | v3.0.0 – v3.1.0 | v3.1.1 | v3.1.2 | v3.1.3 (planned) |
+| Sensor firmware | v3.0.0 – v3.1.0 | v3.1.1 | v3.1.2 | future release (planned) |
 | E2E CRC on RDI/SHI/SPI | CRC-64/XZ | IEEE 802.3 CRC-32 over the payload | IEEE 802.3 CRC-32 over the payload | Same as v1.2.0 |
 | RDI framing | One message per scan (SOME/IP-TP over UDP) | One message per scan (SOME/IP-TP over UDP) | Header A, chunk messages (Event `0x8100`+k) and header B per scan, each with its own E2E header and no SOME/IP-TP | Same as v1.2.0 |
 | `E2E` topic for RDI | One per message | One per message | One per scan (worst result of its messages) | Same as v1.2.0 |
@@ -350,7 +350,7 @@ Expected topics:
 /radar_front/SPI            /radar_rear/SPI
 ```
 
-With `publish_objects:=true` each node also publishes `/<namespace>/PMOI`. `multi_sensor.launch.py` passes its `publish_objects` argument (default `false`) to all four nodes.
+With `publish_objects:=true` each node also publishes `/<namespace>/PMOI`. `multi_sensor.launch.py` passes its `publish_objects` argument (default `true`) to all four nodes.
 
 Recommendations:
 
@@ -463,7 +463,7 @@ Verified with Isaac ROS 4.1 on DGX Spark (Ubuntu 24.04, aarch64, Jazzy). The Isa
 | `RDI scan ... partial` warning | Interface v1.2.0 chunk messages are missing: lost over UDP, or left out by the sensor when its send window ends (TCP and UDP) | The scan is published with the detections that arrived. Persistent warnings over UDP → try `transport_mode:=tcp` |
 | `connect to ... failed -- retrying` with the default ports | The stream ports are set per sensor and can differ from the driver defaults 30509–30511 | Read `detection_port`, `health_port` and `performance_port` from the sensor (SDK `GetNetworkConfig` or Discovery) and set `data_port`, `shi_port` and `spi_port` to them |
 | `connected` followed at once by `connection ... lost -- reconnecting`, repeating | Another client holds the stream port. The sensor accepts one TCP client per stream channel and resets further connections | Stop the other client (another driver instance, tool or host) |
-| `PMOI connect to ... failed -- retrying` with `publish_objects:=true` | The sensor does not send PMOI: firmware older than v3.1.3, or the sensor did not open TCP 30512 in this boot | Check the firmware version. The Discovery response of the sensor (SDK) carries `objects_port` 30512 only in a boot that opened PMOI |
+| `PMOI connect to ... failed -- retrying` with `publish_objects` on | The sensor does not send PMOI: firmware without PMOI support (planned for a future release), or the sensor did not open TCP 30512 in this boot | Check the firmware version. The Discovery response of the sensor (SDK) carries `objects_port` 30512 only in a boot that opened PMOI |
 | Multi-sensor topics overlap | Duplicate namespace or frame_id | Use unique `namespace` and `frame_id` values per sensor |
 | RViz2 shows no cloud with Fixed Frame `base_link` | No TF from `base_link` to the sensor frame | Keep `publish_tf` and `publish_performance` at `true`, or publish the transform yourself |
 | Sensor frame jumps between two poses | The driver and another node publish the same transform | Set `publish_tf:=false` on the driver |

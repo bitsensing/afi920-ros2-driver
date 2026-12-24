@@ -400,7 +400,7 @@ TEST_F(NodePmoiTest, PmoiMessagesArePublishedAndTheConnectionIsReestablished)
     EXPECT_LT(waited.count(), 1000);
 }
 
-TEST_F(NodePmoiTest, PmoiIsOffByDefault)
+TEST_F(NodePmoiTest, PmoiIsOnByDefault)
 {
     LoopbackListener sensor(30512);
     if (!sensor.bound()) {
@@ -415,9 +415,9 @@ TEST_F(NodePmoiTest, PmoiIsOffByDefault)
         rclcpp::Parameter("transport_mode", "udp"),
     });
     auto node = std::make_shared<Afi920Node>(options);
-    EXPECT_FALSE(node->get_parameter("publish_objects").as_bool());
-    EXPECT_FALSE(sensor.AcceptWithin(1500));  // no connection to 30512
-    EXPECT_EQ(node->count_publishers("/PMOI"), 0u);
+    EXPECT_TRUE(node->get_parameter("publish_objects").as_bool());
+    EXPECT_TRUE(sensor.AcceptWithin(1500));  // connects to 30512 without any parameter
+    EXPECT_EQ(node->count_publishers("/PMOI"), 1u);
 }
 
 TEST_F(NodePmoiTest, PmoiConnectDoesNotHoldTheConstructorOrTheDestructor)

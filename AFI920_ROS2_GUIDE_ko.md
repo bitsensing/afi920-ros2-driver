@@ -37,7 +37,7 @@ AFI920 ROS 2 드라이버는 SOME/IP, E2E, ISO 23150 수신을 자체 구현한 
 | 센서 성능 & 장착 포즈 | `SPI` | `afi920_msgs/SensorPerformance` |
 | 잠재 이동 객체(트랙), `publish_objects:=true`일 때 | `PMOI` | `afi920_msgs/MovingObjectArray` |
 
-`PMOI`는 기본값이 꺼짐이며 센서 인터페이스 v1.3.0(펌웨어 v3.1.3 이후, 지원 예정)이 필요합니다. 토픽 이름은 노드 namespace 기준 상대 이름입니다(기본 `afi920`이므로 `PointCloud2`는 `/afi920/PointCloud2`입니다). 이 외에도 RViz 오버레이용 `detection_count` 마커와 RDI/SHI/SPI 메시지별 E2E 판정 결과 `E2E`(인터페이스 v1.2.0 RDI는 스캔당 1건)를 발행하고, SPI에서 받은 센서 장착 포즈를 `parent_frame_id → frame_id` TF 변환으로 브로드캐스트합니다. [§6](#6-발행-토픽) 참고.
+`PMOI`는 기본값이 켜짐이며 센서 인터페이스 v1.3.0(추후 펌웨어에서 지원 예정)이 필요합니다. 토픽 이름은 노드 namespace 기준 상대 이름입니다(기본 `afi920`이므로 `PointCloud2`는 `/afi920/PointCloud2`입니다). 이 외에도 RViz 오버레이용 `detection_count` 마커와 RDI/SHI/SPI 메시지별 E2E 판정 결과 `E2E`(인터페이스 v1.2.0 RDI는 스캔당 1건)를 발행하고, SPI에서 받은 센서 장착 포즈를 `parent_frame_id → frame_id` TF 변환으로 브로드캐스트합니다. [§6](#6-발행-토픽) 참고.
 
 모든 데이터 토픽은 `SensorDataQoS`를 사용합니다. TCP(기본값) 및 UDP 전송, 센서 인터페이스 v1.0.x와 v1.1.0 이후의 E2E CRC 검증(수신 프레임으로 형식 판별, 파라미터 없음), SOME/IP-TP 세그먼트 재조립, 인터페이스 v1.2.0 RDI 헤더·묶음 메시지의 스캔 조립, 센서 포즈 TF 브로드캐스트, `ros2 param set`을 통한 런타임 필터 조정을 지원합니다.
 
@@ -242,7 +242,7 @@ DGX Spark에서 측정한 Isaac ROS 4.1 point cloud 입력 조건은 다음과 �
 | `publish_performance` | bool | `true` | `SPI` 토픽 발행 |
 | `publish_pointcloud_xyzi` | bool | `false` | `PointCloud2XYZI`(x/y/z/intensity, 점당 16 B) 토픽 발행 |
 | `xyzi_pad_multiple` | int | `16` | `PointCloud2XYZI` 점 개수를 이 값의 배수로 맞추도록 `z = +inf` 점을 채움. `0` 또는 `1`이면 채우지 않습니다 |
-| `publish_objects` | bool | `false` | `PMOI` 토픽 발행 (두 전송 방식 모두 센서 TCP 30512 포트에 접속) |
+| `publish_objects` | bool | `true` | `PMOI` 토픽 발행 (두 전송 방식 모두 센서 TCP 30512 포트에 접속) |
 
 ### TF 설정 (동적 변경 불가)
 
@@ -349,7 +349,7 @@ ros2 launch afi920_driver multi_sensor.launch.py \
 | `e2e_strict` | `false` | E2E Length/Data ID 불일치 프레임 폐기 |
 | `parent_frame` | `base_link` | 공통 부모 TF 프레임; 각 포즈가 `parent_frame → <pos>_frame`로 브로드캐스트됨 |
 | `publish_tf` | `true` | 각 센서 장착 포즈(SPI)를 TF로 브로드캐스트 |
-| `publish_objects` | `false` | 각 센서의 `PMOI` 토픽 발행 |
+| `publish_objects` | `true` | 각 센서의 `PMOI` 토픽 발행 |
 | `config_file` | `""` | YAML 설정 파일 경로(예: `config/multi_sensor.yaml`). 지정하면 노드는 이 파일의 파라미터만 사용하며, 다른 인자(`<pos>_ip`, `transport_mode` 등)는 적용하지 않습니다 |
 
 `publish_detections`, `publish_health`, `publish_performance`는 이 런치 파일에서 모든 센서에 대해 `true`로 고정되어 있습니다(인자로 노출되지 않음). 이를 변경하려면 `config_file`을 사용하세요.
@@ -819,7 +819,7 @@ TCP / UDP
 
 | 항목 | 인터페이스 v1.0.x | 인터페이스 v1.1.0 | 인터페이스 v1.2.0 | 인터페이스 v1.3.0 |
 |------|------------------|------------------|------------------|------------------|
-| 센서 펌웨어 | v3.0.0 – v3.1.0 | v3.1.1 | v3.1.2 | v3.1.3 (예정) |
+| 센서 펌웨어 | v3.0.0 – v3.1.0 | v3.1.1 | v3.1.2 | 추후 지원 예정 |
 | 스캔당 RDI 검출 수 | Capability 4096 또는 8192 (드라이버는 8192까지 수용) | 2048 | 2048 (EntitiesPerChunk 27, 묶음 최대 76개) | v1.2.0과 같습니다 |
 | E2E CRC 필드 (0–7 바이트) | 헤더 8–19 바이트와 페이로드 대상 CRC-64/XZ | 0–3 바이트는 0, 4–7 바이트는 페이로드 대상 IEEE 802.3 CRC-32 | v1.1.0과 같습니다 | v1.1.0과 같습니다 |
 | RDI 프레이밍 | 스캔당 Event `0x8002` 메시지 1건, UDP는 SOME/IP-TP 분할 | v1.0.x와 같습니다 | SOME/IP Interface Version `0x02`: 헤더 A(`0x8002`), 묶음 k(`0x8100`+k, k = 0–75), 헤더 B(`0x8002`). SOME/IP-TP를 쓰지 않습니다 | v1.2.0과 같습니다 |
@@ -871,7 +871,7 @@ TCP / UDP
 | 기본 포트에서 `connect to ... failed -- retrying` 반복 | 스트림 포트는 센서마다 설정되며 기본값 30509–30511과 다를 수 있습니다 → SDK `GetNetworkConfig` 또는 Discovery로 `detection_port`, `health_port`, `performance_port`를 확인하고 `data_port`, `shi_port`, `spi_port`를 지정하세요 |
 | `connected` 직후 `connection ... lost -- reconnecting` 반복 | 다른 클라이언트가 스트림 포트에 접속해 있습니다. 센서는 스트림 채널당 TCP 클라이언트 1개만 받고 추가 접속을 끊습니다 → 다른 클라이언트(다른 드라이버 인스턴스, 도구, 호스트)를 종료하세요 |
 | `RDI scan ... partial` 경고 | 인터페이스 v1.2.0 묶음 메시지 누락 → 스캔은 수신한 검출만으로 발행됩니다. UDP에서는 네트워크 손실이 원인일 수 있습니다(`transport_mode:=tcp` 시도). 두 전송 방식 모두에서 센서는 송신 마감 안에 보내지 못한 묶음을 생략합니다 |
-| `publish_objects:=true`에서 `PMOI connect to ... failed -- retrying` 반복 | 센서가 PMOI를 송신하지 않습니다. 펌웨어가 v3.1.3 이전이거나 센서가 이번 부팅에서 TCP 30512를 열지 않은 경우입니다 → 펌웨어 버전을 확인하세요. 센서의 Discovery 응답(SDK)은 PMOI를 연 부팅에서만 `objects_port` 30512를 싣습니다 |
+| `publish_objects`가 켜진 상태에서 `PMOI connect to ... failed -- retrying` 반복 | 센서가 PMOI를 송신하지 않습니다. 펌웨어가 PMOI를 지원하지 않거나(추후 펌웨어에서 지원 예정) 센서가 이번 부팅에서 TCP 30512를 열지 않은 경우입니다 → 펌웨어 버전을 확인하세요. 센서의 Discovery 응답(SDK)은 PMOI를 연 부팅에서만 `objects_port` 30512를 싣습니다 |
 | RViz에서 `PMOI` 객체가 `PointCloud2`와 어긋남 | `PMOI`는 `parent_frame_id`(차량 좌표계), `PointCloud2`는 `frame_id` 기준입니다 → `publish_tf`와 `publish_performance`를 `true`로 유지하고 Fixed Frame을 `parent_frame_id`로 지정하세요 |
 | 멀티 센서: 토픽 누락 | 각 `<pos>_ip` 접근 가능 여부와 네임스페이스가 서로 다른지 확인하세요. 센서가 없는 노드는 재시도를 계속하므로, 보유한 센서만 `afi920.launch.py`로 실행하세요 |
 | `colcon build` 실패 | `afi920_msgs` 먼저 빌드; `$ROS_DISTRO` 소싱 확인 |
